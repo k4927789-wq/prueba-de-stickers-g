@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WA Sticker Studio — Video & GIF a Stickers</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- JSZip para empaquetar el pack completo -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>WA Sticker Studio</h1>
+      <span class="badge">512×512 WebP + Audio Extractor</span>
+    </div>
+    <p class="subtitle">Convierte videos y GIFs en packs listos para WhatsApp y extrae su pista de sonido.</p>
+  </header>
+
+  <main class="container">
+    <!-- Panel de configuración del Pack -->
+    <section class="card pack-config">
+      <h2>1. Datos del Pack</h2>
+      <div class="grid-inputs">
+        <label>
+          Nombre del Pack
+          <input type="text" id="packName" value="Mi Pack Animado" maxlength="30" />
+        </label>
+        <label>
+          Autor / Creador
+          <input type="text" id="packAuthor" value="k4927789-wq Studios" maxlength="30" />
+        </label>
+        <label>
+          Duración máx. (seg)
+          <input type="number" id="maxDuration" value="5" min="1" max="10" />
+        </label>
+        <label>
+          Ajuste de encuadre
+          <select id="fitMode">
+            <option value="contain">Ajustar completo (con transparencia)</option>
+            <option value="cover">Recortar cuadrado (llenar 512×512)</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- Zona de subida -->
+    <section class="card upload-zone" id="dropZone">
+      <input type="file" id="fileInput" accept="video/mp4,video/webm,video/quicktime,image/gif" multiple hidden />
+      <div class="upload-content">
+        <h3>2. Arrastra tus videos o GIFs aquí</h3>
+        <p>Soporta MP4, WebM, MOV y GIF. Mínimo 3 stickers para exportar un pack de WhatsApp.</p>
+        <button type="button" id="selectFilesBtn" class="btn primary">Seleccionar archivos</button>
+      </div>
+    </section>
+
+    <!-- Aviso técnico sobre sonido en WhatsApp -->
+    <aside class="info-banner">
+      <strong>Nota sobre stickers con sonido:</strong> WhatsApp solo permite vincular audio desde su editor beta interno (aún no admite audio dentro de packs externos). Si tu video tiene sonido, esta herramienta extraerá automáticamente el archivo de audio junto al sticker WebP para que puedas importarlo en el editor de WhatsApp.
+    </aside>
+
+    <!-- Lista / Grid de Stickers procesados -->
+    <section class="card">
+      <div class="section-header">
+        <h2>3. Stickers en el Pack (<span id="stickerCount">0</span>/30)</h2>
+        <div class="actions">
+          <button type="button" id="clearAllBtn" class="btn ghost" disabled>Limpiar todo</button>
+          <button type="button" id="downloadPackBtn" class="btn success" disabled>Descargar Pack (.wastickers / .zip)</button>
+        </div>
+      </div>
+      <div id="stickersGrid" class="stickers-grid">
+        <p class="empty-msg">Aún no has agregado archivos.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
