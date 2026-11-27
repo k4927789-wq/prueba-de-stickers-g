@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WA Sticker Studio — Video & GIF a Stickers</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- JSZip para empaquetar el pack completo -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 <body>
@@ -18,7 +17,6 @@
   </header>
 
   <main class="container">
-    <!-- Panel de configuración del Pack -->
     <section class="card pack-config">
       <h2>1. Datos del Pack</h2>
       <div class="grid-inputs">
@@ -44,7 +42,6 @@
       </div>
     </section>
 
-    <!-- Zona de subida -->
     <section class="card upload-zone" id="dropZone">
       <input type="file" id="fileInput" accept="video/mp4,video/webm,video/quicktime,image/gif" multiple hidden />
       <div class="upload-content">
@@ -54,18 +51,24 @@
       </div>
     </section>
 
-    <!-- Aviso técnico sobre sonido en WhatsApp -->
     <aside class="info-banner">
-      <strong>Nota sobre stickers con sonido:</strong> WhatsApp solo permite vincular audio desde su editor beta interno (aún no admite audio dentro de packs externos). Si tu video tiene sonido, esta herramienta extraerá automáticamente el archivo de audio junto al sticker WebP para que puedas importarlo en el editor de WhatsApp.
+      <strong>Nota sobre stickers con sonido:</strong> WhatsApp solo permite vincular audio desde su editor beta interno (aún no admite audio dentro de packs externos). Si tu video tiene sonido, esta herramienta extraerá automáticamente el archivo de audio para que puedas escucharlo aquí y usarlo en WhatsApp.
     </aside>
 
-    <!-- Lista / Grid de Stickers procesados -->
+    <!-- Registro de archivos usados y errores -->
+    <section class="card">
+      <h2>Estado de archivos</h2>
+      <div id="logBox" style="font-size:0.85rem; color:#94a3b8; display:flex; flex-direction:column; gap:0.35rem;">
+        <span>Esperando archivos...</span>
+      </div>
+    </section>
+
     <section class="card">
       <div class="section-header">
         <h2>3. Stickers en el Pack (<span id="stickerCount">0</span>/30)</h2>
         <div class="actions">
           <button type="button" id="clearAllBtn" class="btn ghost" disabled>Limpiar todo</button>
-          <button type="button" id="downloadPackBtn" class="btn success" disabled>Descargar Pack (.wastickers / .zip)</button>
+          <button type="button" id="downloadPackBtn" class="btn success" disabled>Descargar y enviar a WhatsApp</button>
         </div>
       </div>
       <div id="stickersGrid" class="stickers-grid">
