@@ -5,10 +5,20 @@ const stickersGrid = document.getElementById('stickersGrid');
 const stickerCountEl = document.getElementById('stickerCount');
 const downloadPackBtn = document.getElementById('downloadPackBtn');
 const clearAllBtn = document.getElementById('clearAllBtn');
+const logBox = document.getElementById('logBox');
 
 let stickerList = [];
 
-// Eventos de subida
+function pushLog(text, isError = false) {
+  if (logBox.children.length === 1 && logBox.children[0].textContent === 'Esperando archivos...') {
+    logBox.innerHTML = '';
+  }
+  const line = document.createElement('div');
+  line.textContent = text;
+  line.style.color = isError ? '#f87171' : '#cbd5e1';
+  logBox.prepend(line);
+}
+
 selectFilesBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   fileInput.click();
@@ -37,143 +47,222 @@ fileInput.addEventListener('change', (e) => {
 clearAllBtn.addEventListener('click', () => {
   stickerList.forEach(item => {
     URL.revokeObjectURL(item.previewUrl);
+    if (item.webpUrl) URL.revokeObjectURL(item.webpUrl);
     if (item.audioUrl) URL.revokeObjectURL(item.audioUrl);
   });
   stickerList = [];
+  pushLog('Se limpiaron todos los stickers del pack.');
   renderGrid();
 });
 
 async function handleFiles(files) {
+  if (!files || files.length === 0) return;
+
   const maxDur = Math.min(10, Math.max(1, Number(document.getElementById('maxDuration').value) || 5));
   const fitMode = document.getElementById('fitMode').value;
 
   for (const file of files) {
     if (stickerList.length >= 30) {
-      alert('WhatsApp permite un máximo de 30 stickers por pack.');
+      pushLog('Límite alcanzado: WhatsApp permite máximo 30 stickers por pack.', true);
       break;
     }
 
-    if (file.type === 'image/gif') {
+    pushLog(`Procesando archivo: "${file.name}" (${(file.size / 1024).toFixed(1)} KB)...`);
+
+    if (file.type === 'image/gif' || file.name.toLowerCase().endsWith('.gif')) {
       await processGif(file, fitMode);
-    } else if (file.type.startsWith('video/')) {
+    } else if (file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|3gp)$/i.test(file.name)) {
       await processVideo(file, maxDur, fitMode);
+    } else {
+      pushLog(`Omitido "${file.name}": formato no compatible (usa MP4, WebM, MOV o GIF).`, true);
     }
   }
   renderGrid();
 }
 
-// Dibuja el cuadro en un canvas 512x512 respetando el modo de ajuste
 function drawFrame(ctx, source, srcW, srcH, fitMode) {
+  if (!srcW || !srcH) return false;
   ctx.clearRect(0, 0, 512, 512);
-  let drawW = 512;
-  let drawH = 512;
-  let offsetX = 0;
-  let offsetY = 0;
 
   const scale = fitMode === 'cover'
     ? Math.max(512 / srcW, 512 / srcH)
     : Math.min(512 / srcW, 512 / srcH);
 
-  drawW = srcW * scale;
-  drawH = srcH * scale;
-  offsetX = (512 - drawW) / 2;
-  offsetY = (512 - drawH) / 2;
+  const drawW = srcW * scale;
+  const drawH = srcH * scale;
+  const offsetX = (512 - drawW) / 2;
+  const offsetY = (512 - drawH) / 2;
 
   ctx.drawImage(source, offsetX, offsetY, drawW, drawH);
+  return true;
 }
 
-// Procesa GIFs convirtiendo el primer frame / animación a WebP 512x512
-async function processGif(file, fitMode) {
-  const img = new Image();
-  const url = URL.createObjectURL(file);
-  img.src = url;
-  await img.decode();
+function waitEvent(target, eventName, timeoutMs = 7000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Tiempo agotado esperando ${eventName}`));
+    }, timeoutMs);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  drawFrame(ctx, img, img.naturalWidth, img.naturalHeight, fitMode);
+    const handler = () => {
+      cleanup();
+      resolve();
+    };
 
-  const webpBlob = await new Promise(res => canvas.toBlob(res, 'image/webp', 0.85));
-  const previewUrl = URL.createObjectURL(webpBlob);
-  URL.revokeObjectURL(url);
+    const cleanup = () => {
+      clearTimeout(timer);
+      target.removeEventListener(eventName, handler);
+    };
 
-  stickerList.push({
-    id: crypto.randomUUID(),
-    name: file.name.replace(/\.[^/.]+$/, ''),
-    webpBlob,
-    previewUrl,
-    hasAudio: false,
-    audioBlob: null,
-    audioUrl: null,
-    sizeKB: (webpBlob.size / 1024).toFixed(1)
+    target.addEventListener(eventName, handler, { once: true });
   });
 }
 
-// Procesa Video: genera WebP 512x512 + extrae pista de audio WAV si el video tiene sonido
+async function processGif(file, fitMode) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.src = url;
+
+  try {
+    if (img.decode) {
+      await img.decode();
+    } else {
+      await waitEvent(img, 'load');
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    const ok = drawFrame(ctx, img, img.naturalWidth, img.naturalHeight, fitMode);
+
+    let stickerBlob = ok ? await new Promise(res => canvas.toBlob(res, 'image/webp', 0.85)) : null;
+    if (!stickerBlob || stickerBlob.size < 1000) {
+      stickerBlob = await new Promise(res => canvas.toBlob(res, 'image/png', 0.9));
+    }
+
+    if (!stickerBlob || stickerBlob.size < 500) {
+      URL.revokeObjectURL(url);
+      pushLog(`Error en "${file.name}": no se pudo generar imagen válida (0 KB).`, true);
+      return;
+    }
+
+    stickerList.push({
+      id: crypto.randomUUID(),
+      sourceName: file.name,
+      mediaType: 'GIF',
+      name: file.name.replace(/\.[^/.]+$/, ''),
+      webpBlob: stickerBlob,
+      webpUrl: URL.createObjectURL(stickerBlob),
+      previewUrl: url,
+      isVideoPreview: false,
+      hasAudio: false,
+      audioBlob: null,
+      audioUrl: null,
+      sizeKB: (stickerBlob.size / 1024).toFixed(1)
+    });
+
+    pushLog(`Listo GIF: "${file.name}" agregado al pack.`);
+  } catch (err) {
+    URL.revokeObjectURL(url);
+    pushLog(`Error al leer GIF "${file.name}": ${err.message}`, true);
+  }
+}
+
 async function processVideo(file, maxDur, fitMode) {
   const videoUrl = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.src = videoUrl;
   video.muted = true;
   video.playsInline = true;
+  video.preload = 'auto';
 
-  await new Promise(resolve => {
-    video.onloadedmetadata = resolve;
-  });
-
-  const duration = Math.min(video.duration, maxDur);
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-
-  // Capturar frame representativo en WebP 512x512
-  video.currentTime = Math.min(0.2, duration / 2);
-  await new Promise(resolve => {
-    video.onseeked = resolve;
-  });
-  drawFrame(ctx, video, video.videoWidth, video.videoHeight, fitMode);
-  const webpBlob = await new Promise(res => canvas.toBlob(res, 'image/webp', 0.85));
-
-  // Intentar extraer audio real del archivo de video usando Web Audio API
-  let audioBlob = null;
-  let audioUrl = null;
   try {
-    const arrayBuffer = await file.arrayBuffer();
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-
-    if (audioBuffer && audioBuffer.numberOfChannels > 0) {
-      audioBlob = audioBufferToWav(audioBuffer, maxDur);
-      audioUrl = URL.createObjectURL(audioBlob);
+    if (video.readyState < 1) {
+      await waitEvent(video, 'loadedmetadata');
     }
-    await audioCtx.close();
+    if (video.readyState < 2) {
+      await waitEvent(video, 'loadeddata');
+    }
+
+    const safeDuration = Number.isFinite(video.duration) && video.duration > 0
+      ? Math.min(video.duration, maxDur)
+      : maxDur;
+
+    const targetTime = Math.min(0.3, Math.max(0.05, safeDuration / 3));
+    video.currentTime = targetTime;
+    await waitEvent(video, 'seeked');
+    await new Promise(r => setTimeout(r, 100));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    const ok = drawFrame(ctx, video, video.videoWidth, video.videoHeight, fitMode);
+
+    let stickerBlob = ok ? await new Promise(res => canvas.toBlob(res, 'image/webp', 0.85)) : null;
+    if (!stickerBlob || stickerBlob.size < 1000) {
+      stickerBlob = await new Promise(res => canvas.toBlob(res, 'image/png', 0.9));
+    }
+
+    if (!stickerBlob || stickerBlob.size < 500) {
+      URL.revokeObjectURL(videoUrl);
+      pushLog(`Error en "${file.name}": el cuadro salió vacío o el códec no es compatible.`, true);
+      return;
+    }
+
+    let audioBlob = null;
+    let audioUrl = null;
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+
+      if (audioBuffer && audioBuffer.numberOfChannels > 0 && audioBuffer.length > 0) {
+        audioBlob = audioBufferToWav(audioBuffer, safeDuration);
+        if (audioBlob && audioBlob.size > 44) {
+          audioUrl = URL.createObjectURL(audioBlob);
+        } else {
+          audioBlob = null;
+        }
+      }
+      if (audioCtx.state !== 'closed') {
+        await audioCtx.close();
+      }
+    } catch (audioErr) {
+      audioBlob = null;
+      audioUrl = null;
+    }
+
+    stickerList.push({
+      id: crypto.randomUUID(),
+      sourceName: file.name,
+      mediaType: 'VIDEO',
+      name: file.name.replace(/\.[^/.]+$/, ''),
+      webpBlob: stickerBlob,
+      webpUrl: URL.createObjectURL(stickerBlob),
+      previewUrl: videoUrl,
+      isVideoPreview: true,
+      hasAudio: Boolean(audioBlob),
+      audioBlob,
+      audioUrl,
+      sizeKB: (stickerBlob.size / 1024).toFixed(1)
+    });
+
+    pushLog(
+      `Listo VIDEO: "${file.name}" (${audioBlob ? 'con audio extraído' : 'sin audio o códec no soportado'}).`
+    );
   } catch (err) {
-    // El video no tiene pista de audio o el códec no tiene sonido
-    audioBlob = null;
+    URL.revokeObjectURL(videoUrl);
+    pushLog(`No se guardó "${file.name}": no se pudo reproducir o leer en este navegador.`, true);
   }
-
-  URL.revokeObjectURL(videoUrl);
-
-  stickerList.push({
-    id: crypto.randomUUID(),
-    name: file.name.replace(/\.[^/.]+$/, ''),
-    webpBlob,
-    previewUrl: URL.createObjectURL(webpBlob),
-    hasAudio: Boolean(audioBlob),
-    audioBlob,
-    audioUrl,
-    sizeKB: (webpBlob.size / 1024).toFixed(1)
-  });
 }
 
-// Convierte AudioBuffer recortado a archivo WAV descargable
 function audioBufferToWav(buffer, maxSeconds) {
-  const sampleRate = buffer.sampleRate;
+  const sampleRate = buffer.sampleRate || 44100;
   const maxSamples = Math.min(buffer.length, Math.floor(sampleRate * maxSeconds));
-  const numChannels = 1; // Mono para reducir peso
+  const numChannels = 1;
   const dataLength = maxSamples * 2;
   const arrayBuffer = new ArrayBuffer(44 + dataLength);
   const view = new DataView(arrayBuffer);
@@ -222,24 +311,38 @@ function renderGrid() {
     const card = document.createElement('div');
     card.className = 'sticker-item';
 
+    const mediaHtml = item.isVideoPreview
+      ? `<video src="${item.previewUrl}" autoplay loop muted playsinline></video>`
+      : `<img src="${item.previewUrl}" alt="${item.name}" />`;
+
+    const audioPlayerHtml = item.hasAudio && item.audioUrl
+      ? `<audio controls preload="metadata" src="${item.audioUrl}" style="width:100%; height:32px;"></audio>`
+      : `<span style="font-size:0.75rem; color:#94a3b8;">Sin audio detectado</span>`;
+
     card.innerHTML = `
       <div class="preview-box">
-        <img src="${item.previewUrl}" alt="${item.name}" />
+        ${mediaHtml}
         ${item.hasAudio ? '<span class="audio-tag">Con sonido</span>' : ''}
+      </div>
+      <div style="font-size:0.78rem; color:#e2e8f0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${item.sourceName}">
+        <strong>[${item.mediaType}]</strong> ${item.sourceName}
       </div>
       <div class="sticker-meta">
         <span>#${index + 1} · ${item.sizeKB} KB</span>
         <span>512×512</span>
       </div>
+      ${audioPlayerHtml}
       <div class="sticker-controls">
-        <a href="${item.previewUrl}" download="sticker_${index + 1}.webp">WebP</a>
+        <a href="${item.webpUrl}" download="sticker_${index + 1}.webp">WebP</a>
         ${item.hasAudio ? `<a href="${item.audioUrl}" download="audio_${index + 1}.wav">Audio</a>` : ''}
         <button type="button" class="del" title="Eliminar">✕</button>
       </div>
     `;
 
     card.querySelector('.del').addEventListener('click', () => {
+      pushLog(`Eliminado del pack: "${item.sourceName}".`);
       URL.revokeObjectURL(item.previewUrl);
+      if (item.webpUrl) URL.revokeObjectURL(item.webpUrl);
       if (item.audioUrl) URL.revokeObjectURL(item.audioUrl);
       stickerList.splice(index, 1);
       renderGrid();
@@ -249,7 +352,6 @@ function renderGrid() {
   });
 }
 
-// Genera el paquete .wastickers (formato ZIP compatible con Sticker Maker / apps de WhatsApp)
 downloadPackBtn.addEventListener('click', async () => {
   if (stickerList.length < 3) {
     alert('WhatsApp exige un mínimo de 3 stickers por paquete.');
@@ -259,15 +361,14 @@ downloadPackBtn.addEventListener('click', async () => {
   const zip = new JSZip();
   const packName = document.getElementById('packName').value.trim() || 'StickerPack';
   const packAuthor = document.getElementById('packAuthor').value.trim() || 'Creator';
+  const safeFileName = `${packName.replace(/\s+/g, '_')}.wastickers`;
 
   zip.file('title.txt', packName);
   zip.file('author.txt', packAuthor);
 
-  // Icono de bandeja 96x96 requerido por WhatsApp
-  const trayBlob = await createTrayIcon(stickerList[0].previewUrl);
+  const trayBlob = await createTrayIcon(stickerList[0].webpBlob);
   zip.file('tray.png', trayBlob);
 
-  // Stickers WebP + carpeta separada de audios extraídos
   const audioFolder = zip.folder('audios_para_whatsapp_beta');
   stickerList.forEach((item, idx) => {
     const num = String(idx + 1).padStart(2, '0');
@@ -278,22 +379,40 @@ downloadPackBtn.addEventListener('click', async () => {
   });
 
   const content = await zip.generateAsync({ type: 'blob' });
+  const blobUrl = URL.createObjectURL(content);
+
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(content);
-  link.download = `${packName.replace(/\s+/g, '_')}.wastickers`;
+  link.href = blobUrl;
+  link.download = safeFileName;
+  document.body.appendChild(link);
   link.click();
+  document.body.removeChild(link);
+
+  pushLog(`Pack "${safeFileName}" descargado. Abriendo WhatsApp...`);
+
+  // Intentar lanzar WhatsApp tras iniciar la descarga
+  const msg = encodeURIComponent(`Pack de stickers generado: ${safeFileName} (búscalo en Descargas para compartirlo o importarlo).`);
+  setTimeout(() => {
+    window.location.href = `whatsapp://send?text=${msg}`;
+  }, 600);
 });
 
-async function createTrayIcon(firstStickerUrl) {
+async function createTrayIcon(blob) {
+  const url = URL.createObjectURL(blob);
   const img = new Image();
-  img.src = firstStickerUrl;
-  await img.decode();
+  img.src = url;
+  if (img.decode) {
+    await img.decode();
+  } else {
+    await waitEvent(img, 'load');
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = 96;
   canvas.height = 96;
   const ctx = canvas.getContext('2d');
   ctx.drawImage(img, 0, 0, 96, 96);
+  URL.revokeObjectURL(url);
 
   return new Promise(res => canvas.toBlob(res, 'image/png'));
 }
